@@ -9,6 +9,10 @@ h1{font-size:clamp(1.45rem,4.3vw,2.15rem);line-height:1.24;margin:0 0 1.2rem}
 h2,h3,h4{line-height:1.35}
 details{border-block-start:1px solid color-mix(in srgb,CanvasText 20%,Canvas);margin:0}
 summary{padding:.8rem .12rem;cursor:pointer;font-weight:650}
+summary a, article a{color:LinkText;text-underline-offset:.15em}
+[data-term]{color:LinkText;text-underline-offset:.15em}
+[id]{scroll-margin-top:1rem}
+article{border-block-start:1px solid color-mix(in srgb,CanvasText 20%,Canvas);margin-top:1rem}
 details > div{padding:0 .15rem .8rem}
 details > div > :first-child{margin-top:0}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:.75rem;border:1px solid color-mix(in srgb,CanvasText 20%,Canvas);border-radius:.5rem;font-size:.86rem}
@@ -27,12 +31,10 @@ th,td{text-align:start;vertical-align:top;padding:.4rem;border-block-end:1px sol
 </style></head>
 <body><main><h1>一条梯度看懂 SFT、DPO、PPO 与 GRPO：奖励到底该算到哪个 token 头上？</h1>
 <blockquote>
-<p>本次命中：<strong>统一数学框架 + retrieval 以外·后训练 + 端到端闭环</strong>；重点补上此前“方法家谱”背后的共同骨架：许多后训练方法都在更新 token 的 log-probability，真正不同的是——<strong>谁给每个 token 分配多大的学习权重</strong>。</p>
+<p>脉络：统一数学框架 + 大模型后训练 + 端到端闭环。补上后训练方法家谱背后的共同骨架：很多算法看着 loss 完全不同，落到参数更新上其实都在做同一件事——带权调整每个 token 的 log-probability。</p>
 </blockquote>
-<details><summary>全局地图</summary><div>
-<h3>一句话摘要</h3>
-<p>SFT、DPO、PPO/GRPO 看似使用不同 loss，梯度却大多能读成同一句话：<strong>提高某些已采样 token 的概率、降低另一些 token 的概率；方法之间最关键的差别，是权重从哪里来，以及一条序列的总奖励如何被分摊到各 token。</strong></p>
-<h3>结构地图</h3>
+<p>刚接触大模型后训练时，<a id="term-ref-instruction-tuning-1" href="#term-instruction-tuning" data-term>SFT</a>、<a id="term-ref-dpo-1" href="#term-dpo" data-term>DPO</a>、<a id="term-ref-ppo-clipping-1" href="#term-ppo-clipping" data-term>PPO</a>、<a id="term-ref-grpo-1" href="#term-grpo" data-term>GRPO</a> 一堆名词和公式容易把人看晕，好像每换一个算法就换了一套世界观。但真把它们的梯度拆开看，底层动作高度统一。</p>
+<p><strong>一句话结论</strong>：SFT、DPO、PPO、GRPO 都在提高某些已采样 token 的概率、压低另一些 token 的概率；它们真正拉开差距的地方，在于<strong>每个 token 的学习权重 <code>w_t</code> 从哪来</strong>，以及<strong>一条序列的总奖励怎么分摊到具体 token 头上</strong>。</p>
 <pre><code class="language-text">prompt x
    |
    v
@@ -56,62 +58,32 @@ th,td{text-align:start;vertical-align:top;padding:.4rem;border-block-end:1px sol
                                    v
 真正的难题：w_t 应该给谁、给多少？
 </code></pre>
-<h3>段落分类（Agent 判断）</h3>
-<ul>
-<li><code>[骨]</code> 自回归序列概率把整段学习还原为 token log-probability 之和</li>
-<li><code>[骨]</code> 一条统一梯度：方法差别主要藏在权重 <code>w_t</code></li>
-<li><code>[肌]</code> SFT、DPO、PPO、GRPO 分别如何产生权重</li>
-<li><code>[骨]</code> 序列级奖励广播给所有 token，会制造 credit assignment 问题</li>
-<li><code>[骨]</code> 训练目标、采样和评测必须闭环检查，不能只看 loss 名字</li>
-</ul>
 <hr />
-</div></details><details><summary>一、先把“整条回答的概率”拆开</summary><div>
-<h3><code>[骨]</code> 模型从来不是一次生成整段，而是连续做 T 次分类</h3>
-<p>对 prompt <code>x</code> 和回答 <code>y = (y_1, ..., y_T)</code>，自回归模型写成：</p>
+<details><summary>1. 统一骨架：整段序列学习最终都落到 token log-probability</summary><div>
+<p>自回归语言模型不是一口气吐出整段话，而是连续做 <code>T</code> 次词表分类：</p>
 <pre><code class="language-text">pi(y | x) = product_t pi(y_t | x, y_&lt;t)
+log pi(y | x) = sum_t log pi(y_t | x, y_&lt;t)
 </code></pre>
-<p>取对数后：</p>
-<pre><code class="language-text">log pi(y | x) = sum_t log pi(y_t | x, y_&lt;t)
-</code></pre>
-<p>这一步极重要：序列级的概率乘积，被变成 token 级 log-probability 的求和。于是，不管最终信号来自标准答案、偏好对，还是奖励模型，参数更新最终都要落到某些 <code>log pi(y_t | ...)</code> 上。</p>
-<p>把最常见的更新抽象成：</p>
+<p>取对数把概率连乘变成 token 级求和。于是无论外部监督来自标准答案、偏好对还是<a id="term-ref-rlhf-1" href="#term-rlhf" data-term>奖励模型</a>，策略更新的主干都能抽象成同一条式子（先忽略 KL、value loss、entropy、clipping 等控制项）：</p>
 <pre><code class="language-text">gradient loss = - sum_t w_t * gradient log pi(y_t | x, y_&lt;t)
 </code></pre>
 <ul>
-<li><code>w_t &gt; 0</code>：提高这个 token 在当前上下文中的概率；</li>
+<li><code>w_t &gt; 0</code>：抬高该 token 在当前上下文的概率；</li>
 <li><code>w_t &lt; 0</code>：压低它的概率；</li>
-<li><code>|w_t|</code> 越大：这一步承担的学习力度越大；</li>
-<li><code>w_t = 0</code>：这个 token 不从该样本获得更新。</li>
+<li><code>|w_t|</code>：学习力度；</li>
+<li><code>w_t = 0</code>：该位置不参与更新。</li>
 </ul>
-<p>严格说，各算法还会有 KL、value loss、entropy、clipping 等附加项；但如果你只想先抓住 policy 更新的主干，这个式子足够有穿透力。</p>
-<p><strong>结构标注：全文的数学骨架。</strong> loss 的名字会变，落到模型参数上的基本动作仍是“带权调整 token 的 log-probability”。</p>
-<h3>碰撞问题 1</h3>
-<p>你过去看到“序列奖励是 1”时，是否会自然理解成“整条序列都做对了”？</p>
-<p>真正需要警惕的是：<strong>序列得 1，只说明某个最终判据通过了；它并没有告诉我们，序列里的每一个 token 都同样有功。</strong></p>
+<p>记住一个关键直觉：<strong>序列得分 1，只说明最终验收通过了，不代表整条序列里的每一个 token 都同样有功。</strong></p>
 <hr />
-</div></details><details><summary>二、SFT：最简单，也最强硬的权重分配</summary><div>
-<h3><code>[肌]</code> 标准答案中的每个 token，默认都被当成正例</h3>
-<p>SFT 的负对数似然为：</p>
+</div></details><details><summary>2. 四种方法分别怎么造 <code>w_t</code></summary><div>
+<h3>2.1 SFT：目标区间内人人同功</h3>
+<p>SFT 的负对数似然是：</p>
 <pre><code class="language-text">L_SFT = - sum_t log pi(y*_t | x, y*_&lt;t)
 </code></pre>
-<p>与统一式对照：</p>
-<pre><code class="language-text">w_t = 1    for every target token
-</code></pre>
-<p>它的隐含判断非常强：数据集里的目标回答不仅“整体可接受”，而且在 teacher forcing 给定正确前缀时，<strong>每一个实际出现的 token 都值得提高概率</strong>。</p>
-<p>这也是 SFT 稳定的原因：</p>
-<ul>
-<li>不需要模型自己探索；</li>
-<li>不需要估计 reward；</li>
-<li>每个位置都有稠密监督；</li>
-<li>梯度方差低。</li>
-</ul>
-<p>但它的局限与优点来自同一处。若答案包含多余套话、偶然措辞，甚至一处局部错误，SFT 仍会把它们当成权重为 1 的正例。SFT 学的是“模仿这条轨迹”，不是“只保留这条轨迹中真正导致成功的部分”。</p>
-<p>一个经常被忽略的变化是 loss mask：如果只对 assistant answer 计 loss，而不对 system/user prompt 计 loss，本质上就是把不该学习的位置设为 <code>w_t = 0</code>。这已经是最朴素的 credit assignment。</p>
-<p><strong>结构标注：第一个实例。</strong> SFT 不是没有 credit assignment，而是采用“目标区间内人人同功”的最简单分配。</p>
-<hr />
-</div></details><details><summary>三、DPO：比较两条序列，但更新仍落到 token 上</summary><div>
-<h3><code>[肌]</code> DPO 先比较“相对参考模型，这两条回答谁被抬高得更多”</h3>
-<p>对 chosen 回答 <code>y+</code>、rejected 回答 <code>y-</code>，DPO 的核心 margin 可写成：</p>
+<p>对照统一式，就是所有目标 token 统一给 <code>w_t = 1</code>。它不需要探索、不需要 reward 估计、每个位置都有稠密监督，所以极稳、方差极低。</p>
+<p>但缺点和优点同源：哪怕标准答案里掺了多余套话、偶然措辞甚至局部瑕疵，SFT 也照单全收、一律按 <code>+1</code> 模仿。平时写代码时把 system/user prompt 的 loss mask 掉（设为 <code>w_t = 0</code>），其实就已经在做最朴素的 <a id="term-ref-credit-assignment-1" href="#term-credit-assignment" data-term>credit assignment</a>。</p>
+<h3>2.2 DPO：用成对偏好 margin 当权重，但归因仍停在序列级</h3>
+<p>对 chosen 回答 <code>y+</code> 和 rejected 回答 <code>y-</code>，DPO 的核心 margin 与损失为：</p>
 <pre><code class="language-text">m = beta * [
       log pi_theta(y+|x) - log pi_ref(y+|x)
     - log pi_theta(y-|x) + log pi_ref(y-|x)
@@ -119,130 +91,67 @@ th,td{text-align:start;vertical-align:top;padding:.4rem;border-block-end:1px sol
 
 L_DPO = -log sigmoid(m)
 </code></pre>
-<p>首次出现的几个词：</p>
 <ul>
-<li><code>reference policy</code>（参考策略）：通常是 SFT 模型，用来限制新策略偏离原行为太远；</li>
-<li><code>beta</code>：控制相对参考模型的偏离尺度；</li>
-<li><code>margin</code>（间隔）：chosen 相对 rejected 被提升了多少。</li>
+<li><code>reference policy (pi_ref)</code>：通常是 SFT 模型，防止策略漂太远；</li>
+<li><code>beta</code>：控制偏离参考策略的尺度；</li>
+<li><code>margin (m)</code>：相对参考模型，chosen 比 rejected 多抬高了多少。</li>
 </ul>
-<p>因为每个序列的 <code>log pi(y|x)</code> 仍是 token log-probability 之和，所以 DPO 的一次更新可以读成：</p>
-<pre><code class="language-text">chosen 的 token： 统一向上推
-rejected 的 token：统一向下压
-力度：由当前 margin 是否已足够大决定
-</code></pre>
-<p>如果模型已经明显偏爱 chosen，<code>sigmoid</code> 进入饱和区，样本权重变小；如果模型还偏爱 rejected，这对样本会得到更大的纠偏力度。</p>
-<p>这里要精确一点：同一条序列中的 token 会共享一个由 pair margin 产生的标量系数，但每个 token 的 <code>gradient log pi_t</code> 并不相同，所以参数变化并非机械地平均分给 token。可是，<strong>偏好标签本身没有告诉 DPO：chosen 究竟好在哪几个 token，rejected 又坏在哪几个 token。</strong></p>
-<p>例如：</p>
-<pre><code class="language-text">chosen:  前 180 个 token 普通，最后给出正确结论
-rejected: 前 180 个 token 普通，最后一个符号写反
-</code></pre>
-<p>纯序列级 DPO 会提高 chosen 整条轨迹、压低 rejected 整条轨迹。两条回答共有的大量合理推理，也被卷入更新。若数据中的 chosen/rejected 差异很大，这种“整段归因”会更粗。</p>
-<p><strong>结构标注：第二个实例。</strong> DPO 改变的是权重来源——从“标准答案存在”变成“成对偏好 margin”；它没有自动解决 token 级归因。</p>
-<h3>碰撞问题 2</h3>
-<p>DPO 常被说成“比 RL 简单、稳定”。但如果偏好只由回答最后一句决定，整条 chosen 序列都被奖励，这究竟是合理泛化，还是误把相关 token 当成因果 token？</p>
-<p>答案取决于数据：如果 chosen 的整体写法都更好，序列级归因可能够用；如果差异只集中在局部，token/process-level 标签会更精准。</p>
-<hr />
-</div></details><details><summary>四、REINFORCE / PPO：让采样结果决定权重</summary><div>
-<h3><code>[骨]</code> Policy gradient 的核心不是“奖励越大越好”，而是“比预期更好才上调”</h3>
-<p>最基础的 policy-gradient 形式是：</p>
+<p>拆到 token 级，DPO 做的就是：把 chosen 的 token 整体往上推、rejected 的 token 整体往下压，力度由 <code>sigmoid(m)</code> 决定——模型已经明显偏爱 chosen 时权重变小，还偏爱 rejected 时纠偏力度加大。</p>
+<p>虽然各 token 自身的 <code>gradient log pi_t</code> 不同，但<strong>偏好标签本身没告诉 DPO 到底好在哪几个 token、坏在哪几个 token</strong>。假设两条回答前 180 个 token 都一样合理，只在最后一个符号分出胜负，纯序列级 DPO 仍会把整条轨迹一起推拉，大量共享的合理推理也被卷进更新。</p>
+<h3>2.3 REINFORCE / PPO：比基线更好才上调，外加步幅护栏</h3>
+<p>基础 policy gradient 写成：</p>
 <pre><code class="language-text">gradient J = E[ sum_t A_t * gradient log pi(y_t | s_t) ]
 </code></pre>
-<p>其中：</p>
-<ul>
-<li><code>state s_t</code>：prompt 加已生成前缀；</li>
-<li><code>action</code>：当前采样的 token；</li>
-<li><code>return</code>：从当前步往后得到的累计奖励；</li>
-<li><code>advantage A_t</code>（优势）：这个动作的结果比基线预期好多少。</li>
-</ul>
-<p>若只用最终序列奖励 <code>R</code>，最朴素的 REINFORCE 会近似成：</p>
-<pre><code class="language-text">A_t = R - baseline
-</code></pre>
-<p>于是同一序列中的所有 token 常共享同一个最终奖励信号。<code>baseline</code> 不改变期望梯度，却会显著降低方差：不是“得正分就提高”，而是“比同类情境下预期更好才提高”。</p>
-<p>PPO 在这根主干上加了两道护栏：</p>
-<ol>
-<li>用 importance ratio 衡量新旧策略对已采样 token 的概率变化；</li>
-<li>用 clipping 阻止单批数据把策略推得过远。</li>
-</ol>
-<p>概念化地写：</p>
+<p>其中状态 <code>s_t</code> 是 prompt 加已生成前缀，动作是当前 token，<code>advantage A_t</code> 衡量动作比基线预期好多少。只给最终序列奖励 <code>R</code> 时，最朴素的 REINFORCE 近似为 <code>A_t = R - baseline</code>——baseline 不改变期望梯度，但能大幅降方差，把更新逻辑从“得正分就涨”变成“比同类预期更好才涨”。</p>
+<p>PPO 在这根主干上加了两道控制：用 <code>importance ratio</code> 衡量新旧策略变化，用 <code>clipping</code> 防止单批数据把策略推飞：</p>
 <pre><code class="language-text">ratio_t = pi_new(y_t|s_t) / pi_old(y_t|s_t)
 
 objective_t = min(
   ratio_t * A_t,
-  clip(ratio_t, 1-eps, 1+eps) * A_t
+  clip(ratio_t, 1 - eps, 1 + eps) * A_t
 )
 </code></pre>
-<p><code>A_t</code> 决定方向，<code>ratio/clipping</code> 限制步幅。RLHF 里通常还会对偏离参考模型加入 KL 代价。所以 PPO 不是换掉了“加权 log-probability”骨架，而是在<strong>权重估计与更新幅度</strong>上增加控制系统。</p>
-<p><strong>结构标注：第三个实例。</strong> PPO 的复杂主要来自 on-policy 采样、advantage/value 估计和受约束更新，而不是来自一种完全不同的学习原理。</p>
-<hr />
-</div></details><details><summary>五、GRPO：去掉 value model，不等于去掉 baseline</summary><div>
-<h3><code>[肌]</code> 同一题采一组回答，用组内相对成绩构造 advantage</h3>
-<p>GRPO 的直觉可写成：对同一 prompt 采样一组回答，得到奖励 <code>r_1 ... r_G</code>，再标准化：</p>
+<p><code>A_t</code> 定方向，<code>ratio / clipping</code> 限步幅，RLHF 里通常再挂一项 <a id="term-ref-kl-divergence-regularization-1" href="#term-kl-divergence-regularization" data-term>KL 惩罚</a>锚定参考模型。PPO 的复杂主要在 on-policy 采样、critic/value 估计和约束控制，底层仍是带权调 log-probability。</p>
+<h3>2.4 GRPO：去掉 value model，换成同组经验基线</h3>
+<p>GRPO 对同一道 prompt 采样一组 <code>G</code> 个回答，拿到奖励 <code>r_1 ... r_G</code> 后在组内标准化：</p>
 <pre><code class="language-text">A_i = (r_i - mean(r_1...r_G)) / (std(r_1...r_G) + epsilon)
 </code></pre>
-<p>这使得：</p>
-<ul>
-<li>高于同组平均的回答被上调；</li>
-<li>低于同组平均的回答被下调；</li>
-<li>题目整体偏难或偏易的影响被部分抵消；</li>
-<li>不必单独训练一个 value model 来预测 baseline。</li>
-</ul>
-<p>所以“GRPO 没有 critic”不应被理解为“GRPO 不需要基线”。它把学习出来的 value baseline，换成了<strong>同 prompt 多次采样形成的经验组基线</strong>。</p>
-<p>与统一式对照，GRPO 的关键变化是：</p>
-<pre><code class="language-text">w_t ~= group-relative advantage * policy-ratio control
-</code></pre>
-<p>若奖励只在回答结束时给出，某条回答内部通常仍有粗粒度广播：同一回答中的 token 共享这个组相对优势。它解决了“不同 prompt 的 reward 尺度难比”和“value model 成本高”的一部分问题，却没有凭空获得局部推理步骤的因果归因。</p>
-<p>还有一个边界条件：若组内所有回答奖励都一样，<code>std</code> 接近 0，组内就几乎没有可用于排序的学习信号。<strong>采样多样性、reward 能否拉开差距、组大小</strong>，因此不是外围工程参数，而是直接决定梯度是否存在的数据环节。</p>
-<p><strong>结构标注：第四个实例。</strong> GRPO 重写的是 baseline 的来源，不是 policy-gradient 的底层语法。</p>
+<p>高于同组平均的抬高、低于平均的压低，题目难易度被组均值抵消，省掉了单独训一个 value model 的显存和工程成本。所以别把“GRPO 没有 critic”误读成“GRPO 不需要 baseline”——它只是把学出来的 value baseline 换成了<strong>同 prompt 多次采样算出来的经验组基线</strong>。</p>
+<p>边界很直接：如果组内所有回答奖励全一样，<code>std</code> 趋近 0，这组样本就几乎没有学习信号。<strong>采样多样性、reward 区分度和组大小</strong>直接决定梯度存不存在。如果奖励依然只在结局给出，回答内部的 token 还是共享同一个组相对优势，没有凭空获得局部步骤的因果归因。</p>
 <hr />
-</div></details><details><summary>六、真正的薄弱点：最终奖励该不该广播给整条链？</summary><div>
-<h3><code>[骨]</code> Credit assignment 是“谁导致了结果”，不是“谁出现在结果之前”</h3>
-<p>设模型解一道题：</p>
+</div></details><details><summary>3. 真正的硬骨头：Temporal Credit Assignment</summary><div>
+<p>看一个典型解题轨迹：</p>
 <pre><code class="language-text">1. 选对公式
 2. 代入数值
 3. 中间算术写错
 4. 后面忠实沿用错误
 5. 最终答案错误，reward = 0
 </code></pre>
-<p>如果把 <code>reward = 0</code> 或负 advantage 广播给所有 token，第一步那个正确公式也受到压制。反过来，模型若推理错误但碰巧猜中最终答案，所有步骤都可能被奖励。</p>
-<p>这就是 temporal credit assignment（时间信用分配）：<strong>一个延迟出现的结果，要如何归因给此前的一长串决策？</strong></p>
+<p>把 <code>reward = 0</code>（或负 <a id="term-ref-gae-advantage-estimation-1" href="#term-gae-advantage-estimation" data-term>advantage</a>）广播给整条轨迹，第一步选对的公式也会跟着挨打；反过来，推理全错却瞎蒙对了答案，整条胡扯轨迹都会被表扬。这就是 <strong>temporal credit assignment（时间信用分配）</strong>：一个延迟出现的结局，到底该归因给前面的哪些决策？</p>
 <pre><code class="language-text">最终奖励
    |
-   +-- 粗粒度：整条序列共享 -------- 简单、便宜、方差可能较大
-   |
-   +-- token/value 估计 ------------ 更细，但依赖 critic 准确性
-   |
+   +-- 粗粒度：整条序列共享 -------- 简单、便宜、方差较大
+   +-- token / value 估计 ---------- 更细，但依赖 critic 准确性
    +-- process reward -------------- 标步骤对错，但标注昂贵
-   |
-   +-- verifier 定位首错点 -------- 更可执行，但只适用于可验证任务
-   |
+   +-- verifier 定位首错点 --------- 可执行，但限于可验证任务
    +-- 对比式局部改写 -------------- 控制变量强，但数据构造复杂
 </code></pre>
-<p>这里出现一个与 07-25“拒绝过早聚合”完全同构的结构：</p>
-<pre><code class="language-text">检索：整句过早压成一个向量 -&gt; 实体信号被淹没
-评测：整集过早压成一个均值 -&gt; 失败子集被淹没
-后训练：整条轨迹过早压成一个 reward -&gt; 关键步骤被淹没
-</code></pre>
-<p>三处问题都不是“聚合一定错”，而是：<strong>聚合以后，哪个维度再也恢复不出来？</strong> 序列只剩一个分数后，你无法仅从这个分数反推出究竟哪个 token 应受奖惩。</p>
-<h3>一条逆光注疏：既然归因这么粗，为什么 sequence-level reward 仍有效？</h3>
-<p>最强反驳是：语言中的 token 高度耦合，局部步骤很难独立定义；只要对大量样本取期望，真正有助于成功的模式会更常出现在高奖励轨迹中，policy gradient 仍能统计地找出方向。</p>
-<p>这确实成立，也是序列级 RL 能工作的原因。但它依赖三个条件：</p>
+<p>这和 07-25「拒绝过早聚合」是完全同构的问题：检索把整句压成一个向量会丢实体信号，评测把全集压成一个均值会丢失败子集，后训练把整条轨迹压成一个 scalar reward 会丢关键步骤。</p>
+<p><strong>既然归因这么粗，为什么 sequence-level RL 还能训出好效果？</strong>
+因为在大样本期望下，真正有助于成功的模式更常出现在高奖励轨迹里，偶然相关会逐渐抵消。但这件事成立有三个前提：</p>
 <ol>
-<li>探索能产生足够多样的轨迹；</li>
-<li>reward 与真实目标相关，而非可博弈 proxy；</li>
-<li>数据量足以让偶然相关逐渐抵消。</li>
+<li>探索能采出足够多样的轨迹；</li>
+<li>reward 与真实目标对齐，而不是容易被钻空子的 proxy；</li>
+<li>数据量足够把噪声平均掉。</li>
 </ol>
-<p>一旦 reward 稀疏、任务 horizon 很长、采样模式单一，或者 judge 有系统性偏置，粗归因就会把错误方向稳定地放大。</p>
-<p><strong>结构标注：核心矛盾。</strong> 细粒度归因更准却更贵、更可能引入错误标注；粗粒度归因便宜，却把统计相关当作局部信用。</p>
-<h3>碰撞问题 3</h3>
-<p>如果 verifier 只检查最终答案，而模型学会省略推理、直接猜答案，reward 上升是否等于推理能力上升？</p>
-<p>这不是纯评测问题。因为 verifier 进入训练后，<strong>它能看见什么，就定义了模型有动力学什么。</strong></p>
+<p>只要 reward 稀疏、轨迹很长、采样趋同或者 judge 带系统偏置，粗归因就会把错误方向稳定放大。例如 verifier 只查最终答案，模型学会跳过推理直接猜答案，reward 涨了不代表推理能力涨了——<strong>verifier 进入训练后，它能看见什么，就定义了模型有动力学什么。</strong></p>
 <hr />
-</div></details><details><summary>七、把四种方法放回同一张表</summary><div>
+</div></details><details><summary>4. 一张表 + 四问解剖任何新后训练 Loss</summary><div>
 <table>
 <thead>
 <tr>
   <th>方法</th>
-  <th>信号从哪来</th>
+  <th>信号来源</th>
   <th>典型权重形状</th>
   <th>baseline / 锚</th>
   <th>主要盲点</th>
@@ -252,21 +161,21 @@ objective_t = min(
 <tr>
   <td>SFT</td>
   <td>目标序列</td>
-  <td>目标 token 通常全为 <code>+1</code></td>
+  <td>目标 token 全为 <code>+1</code></td>
   <td>数据分布本身</td>
   <td>好坏 token 一起模仿</td>
 </tr>
 <tr>
   <td>DPO</td>
   <td>chosen/rejected pair</td>
-  <td>chosen 上调、rejected 下调，力度取决于 margin</td>
+  <td>chosen 上调、rejected 下调，力度看 margin</td>
   <td>reference policy</td>
   <td>偏好通常只到序列级</td>
 </tr>
 <tr>
   <td>PPO</td>
   <td>在线采样 reward</td>
-  <td>advantage 决定方向，clip 限步幅</td>
+  <td>advantage 定方向，clip 限步幅</td>
   <td>value baseline + old/ref policy</td>
   <td>critic 误差、训练复杂、归因仍可能粗</td>
 </tr>
@@ -279,16 +188,15 @@ objective_t = min(
 </tr>
 </tbody>
 </table>
-<p>最值得记的不是表格，而是这个阅读算法：以后遇到一个新 loss，先问四个问题。</p>
-<pre><code class="language-text">1. 被提高/压低的是哪个 log-probability？
-2. 权重 w 从标签、偏好、reward，还是 verifier 来？
-3. baseline 或 reference 是谁？它消方差还是限制漂移？
-4. 信号粒度到 sequence、step，还是 token？
-</code></pre>
-<p>只要这四问能答出来，大多数“新后训练算法”就不再是一座新孤岛。</p>
+<p>以后再碰到新的后训练算法，不用背名字，直接问四个问题：</p>
+<ol>
+<li>它在抬高/压低哪个 <code>log-probability</code>？</li>
+<li>权重 <code>w</code> 来自标准答案、偏好对、reward model 还是 verifier？</li>
+<li>谁充当 baseline 或 reference？它是在降方差还是限制漂移？</li>
+<li>信号粒度到了 sequence、step 还是 token？</li>
+</ol>
 <hr />
-</div></details><details><summary>八、端到端闭环：不要只比较 loss，要检查五个接口</summary><div>
-<h3><code>[骨]</code> 同一个目标函数，换采样与评测，也可能变成另一套系统</h3>
+</div></details><details><summary>5. 放回端到端闭环：别只比 Loss，检查五个接口</summary><div>
 <pre><code class="language-text">数据 / prompt 分布
       |
       v
@@ -308,121 +216,88 @@ objective_t = min(
       |
       +-------------------- feedback --------------------+
 </code></pre>
-<p>逐环看偏差如何传：</p>
+<p>同一个目标函数，换采样和评测就能变成完全不同的系统：</p>
 <ul>
-<li><strong>数据</strong>：若训练题型窄，权重再精确也只优化窄分布；</li>
-<li><strong>采样</strong>：若组内答案几乎相同，GRPO 没有对比信号；</li>
-<li><strong>奖励</strong>：若 judge 奖励冗长，advantage 会忠实地鼓励冗长；</li>
-<li><strong>归因</strong>：若最终分数广播全序列，局部错误位置不可见；</li>
-<li><strong>约束</strong>：KL/clip 太强学不动，太弱则 exploit reward；</li>
-<li><strong>评测</strong>：若仍用同一个 reward model 验收，proxy hacking 会被误认成进步。</li>
+<li><strong>数据窄</strong>：权重再准也只优化窄分布；</li>
+<li><strong>采样塌缩</strong>：GRPO 组内没分差，梯度消失；</li>
+<li><strong>奖励偏置</strong>：judge 爱看长回答，advantage 就忠实奖励注水；</li>
+<li><strong>归因过粗</strong>：局部错步被平均淹没；</li>
+<li><strong>约束失衡</strong>：KL/clip 太死学不动，太松就 reward hacking；</li>
+<li><strong>评测同源</strong>：拿同一个 reward model 验收，proxy hacking 会被当成涨点。</li>
 </ul>
-<p>因此，“PPO 还是 GRPO”“DPO 还是 RL”往往问得太早。更先要问的是：<strong>你的反馈信号能否区分好坏？能区分到什么粒度？错误权重一旦产生，会经采样闭环被放大多少次？</strong></p>
-<p><strong>结构标注：闭环收束。</strong> 目标函数只是链条中的一个变换器；它不能创造 reward 里没有的信息。</p>
+<p>所以“选 PPO 还是 GRPO”“用 DPO 还是 RL”往往问早了。更该先问：<strong>你的反馈信号能不能区分好坏、能区分到什么粒度、一旦权重给错会被采样闭环放大多少轮？</strong> 目标函数只是变换器，它凭空造不出 reward 里没有的信息。</p>
 <hr />
-</div></details><details><summary>全文复盘</summary><div>
-<h3>理解轨迹</h3>
-<pre><code class="language-text">“每种后训练方法有一种新 loss”
-              |
-              v
-序列 log-probability = token log-probability 之和
-              |
-              v
-共同更新 = 带权调整 token log-probability
-              |
-              v
-SFT / DPO / PPO / GRPO 的差别落到 w_t 的来源
-              |
-              v
-看见 sequence reward 无法自动定位关键 token
-              |
-              v
-把 credit assignment 接回数据、采样、评测闭环
-</code></pre>
-<h3>读后一句话（不可跳过）</h3>
-<p><strong>读完之后，你最想对“最终答案对了，就奖励整条推理”这件事说的一句话是什么？</strong></p>
-<p>不要复述本文。试着给出边界判断，例如：“在什么任务上我愿意接受这种粗归因；在什么任务上我一定要求过程验证？”</p>
-<h3>终局问题</h3>
-<p>如果过程奖励模型能逐步指出错误，它本身也可能把某一种“标准解题风格”误当成正确推理。<strong>我们是在解决 credit assignment，还是把最终答案 judge 的偏置搬到了每一个步骤？</strong></p>
-<h3>术语表</h3>
+</div></details><details><summary>留个思考</summary><div>
+<ul>
+<li>对于“最终答案对了，就奖励整条推理”这种粗归因：在哪些任务上你愿意接受它，在哪些任务上你一定要求过程验证？</li>
+<li>如果引入过程奖励模型（PRM）逐步纠错，它自身也可能把某一种“标准解题风格”错当成唯一正确推理。<strong>我们是在真正解决 credit assignment，还是把结果 judge 的偏置复制到了每一步？</strong></li>
+</ul>
+<hr />
+</div></details><details><summary>术语速查</summary><div>
 <table>
 <thead>
 <tr>
-  <th>English</th>
+  <th>英文</th>
   <th>中文</th>
   <th>本文含义</th>
-  <th>位置</th>
 </tr>
 </thead>
 <tbody>
 <tr>
   <td>log-probability</td>
   <td>对数概率</td>
-  <td>把序列概率乘积转成 token 分数之和</td>
-  <td>第一节</td>
+  <td>把序列概率乘积转为 token 分数之和</td>
 </tr>
 <tr>
   <td>credit assignment</td>
   <td>信用分配 / 归因</td>
-  <td>决定哪些动作应为最终结果受奖惩</td>
-  <td>第六节</td>
+  <td>决定哪些 token 或步骤应为最终结果受奖惩</td>
 </tr>
 <tr>
   <td>advantage</td>
   <td>优势</td>
-  <td>某动作结果相对基线好多少</td>
-  <td>第四节</td>
+  <td>某动作结果相对基线预期好多少</td>
 </tr>
 <tr>
   <td>baseline</td>
   <td>基线</td>
   <td>降低 policy-gradient 方差的参照</td>
-  <td>第四、五节</td>
 </tr>
 <tr>
   <td>reference policy</td>
   <td>参考策略</td>
   <td>限制新策略偏离原模型的锚</td>
-  <td>第三、四节</td>
 </tr>
 <tr>
   <td>policy ratio</td>
   <td>策略概率比</td>
-  <td>新旧策略对同一采样动作的概率变化</td>
-  <td>第四节</td>
+  <td>新旧策略对同一采样动作的概率比值</td>
 </tr>
 <tr>
   <td>clipping</td>
   <td>截断</td>
   <td>限制 PPO 单次策略更新幅度</td>
-  <td>第四节</td>
 </tr>
 <tr>
   <td>process reward</td>
   <td>过程奖励</td>
-  <td>对中间推理步骤而非只对结局评分</td>
-  <td>第六节</td>
+  <td>对中间推理步骤而非只对最终结果评分</td>
 </tr>
 <tr>
   <td>reward hacking</td>
   <td>奖励投机</td>
   <td>提高代理奖励但不提高真实质量</td>
-  <td>第八节</td>
 </tr>
 </tbody>
 </table>
-<h3>下一步线索</h3>
+</div></details><details><summary>延伸阅读</summary><div>
 <ol>
-<li>Sutton &amp; Barto, <em>Reinforcement Learning: An Introduction</em>, 2nd ed., Chapter 13：重点看 policy-gradient theorem、REINFORCE with baseline，理解“baseline 为什么不改变期望梯度”。<br />
-<a href="http://incompleteideas.net/book/the-book-2nd.html">http://incompleteideas.net/book/the-book-2nd.html</a></li>
-<li>Schulman et al., <em>Proximal Policy Optimization Algorithms</em>：重点看 clipped surrogate objective，分清 advantage 决定方向、clip 限制步幅。<br />
-<a href="https://arxiv.org/abs/1707.06347">https://arxiv.org/abs/1707.06347</a></li>
-<li>Rafailov et al., <em>Direct Preference Optimization: Your Language Model is Secretly a Reward Model</em>：重点看 DPO objective 如何由隐式 reward 与 reference policy 推出。<br />
-<a href="https://arxiv.org/abs/2305.18290">https://arxiv.org/abs/2305.18290</a></li>
-<li>Shao et al., <em>DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models</em>：重点看 GRPO 如何用 group-relative score 代替单独的 critic/value model。<br />
-<a href="https://arxiv.org/abs/2402.03300">https://arxiv.org/abs/2402.03300</a></li>
+<li>Sutton &amp; Barto, <em>Reinforcement Learning: An Introduction</em> (2nd ed.), Chapter 13：重点看 policy-gradient theorem 与 REINFORCE with baseline，搞清 baseline 为什么不改变期望梯度。<a href="http://incompleteideas.net/book/the-book-2nd.html">http://incompleteideas.net/book/the-book-2nd.html</a></li>
+<li>Schulman et al., <em>Proximal Policy Optimization Algorithms</em>：重点看 clipped surrogate objective，分清 advantage 定方向、clip 限步幅。<a href="https://arxiv.org/abs/1707.06347">https://arxiv.org/abs/1707.06347</a></li>
+<li>Rafailov et al., <em>Direct Preference Optimization: Your Language Model is Secretly a Reward Model</em>：重点看 DPO objective 如何从隐式 reward 与 reference policy 推出。<a href="https://arxiv.org/abs/2305.18290">https://arxiv.org/abs/2305.18290</a></li>
+<li>Shao et al., <em>DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models</em>：重点看 GRPO 如何用 group-relative score 替代单独的 critic/value model。<a href="https://arxiv.org/abs/2402.03300">https://arxiv.org/abs/2402.03300</a></li>
 </ol>
-</div></details></main><script>
+</div></details><section aria-labelledby="term-cards"><h2 id="term-cards">概念与实体</h2><article id="term-instruction-tuning" tabindex="-1"><h3>指令微调</h3><p>通过在指令-回答对上微调预训练语言模型，使其能够理解并执行人类指令。[[raw/papers/2212.10560-Self-Instruct-Aligning-Language-Models-with-Self-Generated-I.html]]</p><p>其他提到它的伴读</p><ul><li>PPO 的 clip 到底剪掉了什么？——旧策略数据、重要性比率与一笔有意为之的偏差</li><li>DAgger 之后为什么是 RL：把训练分布直接做成部署分布，而不是去追它</li><li>KL 正则不是“防止模型变坏”的装饰项：它规定了你允许优化走多远</li><li>RLHF 之后：DPO / KTO / GRPO 一张家谱</li></ul><p><a href="#term-ref-instruction-tuning-1" data-term-back>返回正文</a></p></article><article id="term-dpo" tabindex="-1"><h3>DPO — Direct Preference Optimization</h3><p>将 rlhf 中的奖励模型训练和强化学习优化合并为一个简单的分类问题，直接从偏好数据优化策略模型。</p><p>其他提到它的伴读</p><ul><li>GAE 到底在估计什么？——PPO 更新前那笔被忽略的优势账</li><li>DAgger 之后为什么是 RL：把训练分布直接做成部署分布，而不是去追它</li><li>Teacher Forcing 的隐形裂缝：训练时总看正确历史，上线后却活在自己的历史里</li><li>KL 正则不是“防止模型变坏”的装饰项：它规定了你允许优化走多远</li><li>RLHF 之后：DPO / KTO / GRPO 一张家谱</li><li>InfoNCE 与 KL loss 同时训练，到底冗余吗？</li></ul><p><a href="#term-ref-dpo-1" data-term-back>返回正文</a></p></article><article id="term-ppo-clipping" tabindex="-1"><h3>PPO 与概率比裁剪（PPO Clipping）</h3><p>一句话定义：PPO（Proximal Policy Optimization）是一种在策略梯度更新中通过裁剪新旧策略概率比来限制单步更新幅度的强化学习算法，核心痛点是在复用同一批采样数据做多轮梯度更新时，防止策略偏离采样分布过远导致训练崩溃。</p><p>其他提到它的伴读</p><ul><li>GRPO 的长度偏置：一句奖励，为什么会在 token 级更新里悄悄改写目标？</li><li>从 GAE 到 GRPO：不用 Critic，不等于没有基线</li><li>GAE 到底在估计什么？——PPO 更新前那笔被忽略的优势账</li><li>PPO 的 clip 到底剪掉了什么？——旧策略数据、重要性比率与一笔有意为之的偏差</li><li>DAgger 之后为什么是 RL：把训练分布直接做成部署分布，而不是去追它</li><li>KL 正则不是“防止模型变坏”的装饰项：它规定了你允许优化走多远</li><li>采样不是搬运数据：Importance Sampling 如何统一 DoReMi、难负例与离线评估</li><li>RLHF 之后：DPO / KTO / GRPO 一张家谱</li></ul><p><a href="#term-ref-ppo-clipping-1" data-term-back>返回正文</a></p></article><article id="term-grpo" tabindex="-1"><h3>GRPO — 组相对策略优化（Group Relative Policy Optimization）</h3><p>一句话定义：GRPO（Group Relative Policy Optimization）是由DeepSeek提出的无 Critic 强化学习算法，通过对同一 prompt 采样一组回复并用组内相对奖励直接估计优势，砍掉了PPO中昂贵的价值网络，大幅降低了推理模型 RL 训练的显存与计算成本。</p><p>其他提到它的伴读</p><ul><li>GRPO 的长度偏置：一句奖励，为什么会在 token 级更新里悄悄改写目标？</li><li>从 GAE 到 GRPO：不用 Critic，不等于没有基线</li><li>DAgger 之后为什么是 RL：把训练分布直接做成部署分布，而不是去追它</li><li>RLHF 之后：DPO / KTO / GRPO 一张家谱</li></ul><p><a href="#term-ref-grpo-1" data-term-back>返回正文</a></p></article><article id="term-rlhf" tabindex="-1"><h3>RLHF — 基于人类反馈的强化学习</h3><p>通过人类偏好反馈训练奖励模型，再用强化学习优化语言模型，使其输出更符合人类期望。[[raw/papers/1909.08593-Fine-Tuning-Language-Models-from-Human-Preferences.html]]</p><p>其他提到它的伴读</p><ul><li>20260517T110700--paper-resnet__paper</li><li>20260516T231626--paper-alexnet__paper</li><li>从 GAE 到 GRPO：不用 Critic，不等于没有基线</li><li>PPO 的 clip 到底剪掉了什么？——旧策略数据、重要性比率与一笔有意为之的偏差</li><li>DAgger 之后为什么是 RL：把训练分布直接做成部署分布，而不是去追它</li><li>KL 正则不是“防止模型变坏”的装饰项：它规定了你允许优化走多远</li><li>采样不是搬运数据：Importance Sampling 如何统一 DoReMi、难负例与离线评估</li><li>离线高分为什么可能让 Agent 上线变差？——反事实评估与 IPS</li><li>LLM-as-Judge 的系统性偏置：当「指南针」也学会了被迎合</li><li>Proper Scoring Rules：谁能让模型诚实地报出概率？</li><li>两次架构革命都守着同一条边界：让出「路径」，钉死「指南针」</li><li>RLHF 之后：DPO / KTO / GRPO 一张家谱</li></ul><p><a href="#term-ref-rlhf-1" data-term-back>返回正文</a></p></article><article id="term-credit-assignment" tabindex="-1"><h3>信用分配（Credit Assignment）</h3><p>一句话定义：当模型生成了一整段几千 token 的推理或执行了十几步 Agent 操作，最后只拿到一个「对 / 错」的终局分数时，怎么把这份功劳或过错精准分摊到具体哪一步、哪几个 token 上——这就是强化学习里最核心的信用分配问题。</p><p>其他提到它的伴读</p><ul><li>GRPO 的长度偏置：一句奖励，为什么会在 token 级更新里悄悄改写目标？</li><li>从 GAE 到 GRPO：不用 Critic，不等于没有基线</li><li>DAgger 之后为什么是 RL：把训练分布直接做成部署分布，而不是去追它</li><li>RLHF 之后：DPO / KTO / GRPO 一张家谱</li></ul><p><a href="#term-ref-credit-assignment-1" data-term-back>返回正文</a></p></article><article id="term-kl-divergence-regularization" tabindex="-1"><h3>KL 散度与信任域正则</h3><p>一句话定义：KL 散度（Kullback–Leibler Divergence）衡量两个概率分布之间的「信息失配代价」；在 LLM 对齐与强化学习中，它充当「信任域锚绳」，防止策略为了刷高代理奖励而跑偏到预训练分布之外的荒野。</p><p>其他提到它的伴读</p><ul><li>PPO 的 clip 到底剪掉了什么？——旧策略数据、重要性比率与一笔有意为之的偏差</li><li>DAgger 之后为什么是 RL：把训练分布直接做成部署分布，而不是去追它</li><li>KL 正则不是“防止模型变坏”的装饰项：它规定了你允许优化走多远</li><li>Proper Scoring Rules：谁能让模型诚实地报出概率？</li><li>RLHF 之后：DPO / KTO / GRPO 一张家谱</li><li>InfoNCE 与 KL loss 同时训练，到底冗余吗？</li></ul><p><a href="#term-ref-kl-divergence-regularization-1" data-term-back>返回正文</a></p></article><article id="term-gae-advantage-estimation" tabindex="-1"><h3>GAE 与优势估计（Generalized Advantage Estimation）</h3><p>一句话定义：GAE（Generalized Advantage Estimation）是一种通过指数加权平均把多步 TD 误差融合起来的优势估计方法，核心解决策略梯度中“单步估计偏差大、整条轨迹蒙特卡洛方差大”的两难权衡。</p><p>其他提到它的伴读</p><ul><li>GRPO 的长度偏置：一句奖励，为什么会在 token 级更新里悄悄改写目标？</li><li>从 GAE 到 GRPO：不用 Critic，不等于没有基线</li><li>GAE 到底在估计什么？——PPO 更新前那笔被忽略的优势账</li><li>PPO 的 clip 到底剪掉了什么？——旧策略数据、重要性比率与一笔有意为之的偏差</li><li>DAgger 之后为什么是 RL：把训练分布直接做成部署分布，而不是去追它</li><li>RLHF 之后：DPO / KTO / GRPO 一张家谱</li></ul><p><a href="#term-ref-gae-advantage-estimation-1" data-term-back>返回正文</a></p></article></section></main><script>
 for (const table of document.querySelectorAll('table')) {
   const headers = Array.from(table.tHead?.rows[0]?.cells || [], cell => cell.textContent.trim());
   if (!headers.length) continue;
@@ -433,4 +308,23 @@ for (const table of document.querySelectorAll('table')) {
   }
   table.dataset.stacked = '';
 }
+
+document.addEventListener('click', event => {
+  const link = event.target.closest('[data-term]');
+  if (link) {
+    document.getElementById(decodeURIComponent(link.hash.slice(1)))
+      .querySelector('[data-term-back]').hash = link.id;
+  }
+});
+function showAnchor() {
+  const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  if (!target) return;
+  for (let section = target.closest('details'); section; section = section.parentElement.closest('details')) {
+    section.open = true;
+  }
+  target.focus({preventScroll: true});
+  target.scrollIntoView({block: 'start'});
+}
+addEventListener('hashchange', showAnchor);
+showAnchor();
 </script></body></html>
