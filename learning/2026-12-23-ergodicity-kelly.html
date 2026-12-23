@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>期望为正的赌局，为什么会把你玩破产？</title><style>
+:root{color-scheme:light dark;font:17px/1.7 system-ui,sans-serif}
+body{margin:0;background:Canvas;color:CanvasText}
+main{max-width:46rem;margin:auto;padding:1.5rem 1rem 3rem;overflow-wrap:anywhere}
+h1{font-size:clamp(1.4rem,4.3vw,2rem);line-height:1.25;margin:0 0 .4rem}
+.meta{opacity:.7;font-size:.88rem;margin:0 0 1.4rem}
+h2,h3,h4{line-height:1.35;margin-top:1.8rem}
+h2{font-size:1.2rem;padding-top:.9rem;border-block-start:1px solid color-mix(in srgb,CanvasText 20%,Canvas)}
+li{margin:.45rem 0}
+a{color:LinkText;text-underline-offset:.15em}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:.75rem;border:1px solid color-mix(in srgb,CanvasText 20%,Canvas);border-radius:.5rem;font-size:.86rem}
+code{font-family:ui-monospace,monospace;font-size:.9em}
+blockquote{border-inline-start:3px solid;padding-inline-start:.9rem;margin-inline:0;opacity:.85}
+table{width:100%;border-collapse:collapse;display:block;overflow-x:auto}
+th,td{text-align:start;vertical-align:top;padding:.4rem;border-block-end:1px solid color-mix(in srgb,CanvasText 20%,Canvas)}
+footer{margin-top:2.5rem;font-size:.85rem;opacity:.7}
+</style></head>
+<body><main><h1>期望为正的赌局，为什么会把你玩破产？</h1><p class="meta">拓展认知 · 2026-12-23</p>
+<h2>从一枚硬币开始</h2>
+<p>正面，本金涨 50%；反面，本金跌 40%。每轮押上全部身家，玩 100 轮。你玩吗？</p>
+<p>算期望：0.5 × 1.5 + 0.5 × 0.6 = 1.05，每轮平均赚 5%。100 轮后，期望本金是起点的约 131 倍。</p>
+<p>先停一下，猜猜：100 个人各玩 100 轮，大约有几个人最后是赚的？</p>
+<p>答案是约 14 个。处在中间位置的那个人，本金只剩起点的 0.5% 左右。</p>
+<h2>期望没算错，它回答的是另一个问题</h2>
+<p>一正一反，本金变成 1.5 × 0.6 = 0.9 倍。玩得够久，正反各占一半，每两轮就缩水 10%，折合每轮约 0.949 倍。</p>
+<ul>
+<li><strong>1.05 是对人群的平均</strong>：很多人同时各玩一轮，把钱加起来除以人数。</li>
+<li><strong>0.949 是对时间的平均</strong>：一个人一直玩下去，每轮的典型增长。</li>
+</ul>
+<p>131 倍的期望靠极少数连续走运的人撑着，你大概率不在其中。</p>
+<p>人群平均和时间平均相等的系统，叫作<strong>遍历的</strong>（ergodic）。这个概念来自统计力学。物理学家 Ole Peters 认为，经济学常常不加检查就假设两者相等 [1]。本金逐轮相乘的赌局里，两者并不相等。</p>
+<p>所以看到“平均收益”时，可以先问：这是一群人的平均，还是一个人一路走下来的平均？</p>
+<h2>换个押法，同一枚硬币就能赚钱</h2>
+<p>如果每轮只押本金的 25%，其余留着，每轮典型增长变成约 1.006 倍。硬币没变，亏损变成了盈利。</p>
+<p>想一想：为什么押得少反而长得快？</p>
+<p>因为亏损和盈利不对称。跌 40% 之后，要涨约 67% 才能回本。押得越重，这笔“回本税”涨得越快，超过某个点就吃光了优势。</p>
+<p>让长期增长最快的比例，就是<strong>凯利比例</strong>。赔率 1 赔 1、胜率 p 时，它等于 2p − 1。胜率 60%，每次押 20%。</p>
+<p>知道优势在哪里，不等于会下注。有人找来 61 位年轻、受过量化训练的人，给每人 25 美元，押一枚明说正面概率 60% 的硬币，奖金上限 250 美元。结果 28% 的人输光，只有 21% 拿到上限 [2]。</p>
+<h2>你其实见过它：KL 散度</h2>
+<p>凯利是贝尔实验室的研究者。他 1956 年那篇论文的标题是《信息率的一种新解释》，结论是：在公平赔率下，赌徒本金的最大指数增长率，等于信道传给他的信息率 [3]。</p>
+<p>拿 60% 的硬币验算：</p>
+<ul>
+<li>按凯利比例押 20%，每轮对数增长率是 0.0201。</li>
+<li>真实分布 (0.6, 0.4) 与赔率隐含分布 (0.5, 0.5) 的 KL 散度，也是 0.0201。</li>
+</ul>
+<p><strong>你比市场多知道的那部分信息，就是你本金增长的上限。</strong></p>
+<p>再推一步：真实胜率 60%，你却以为是 70%，于是押了 40%，会怎样？</p>
+<p>增长率损失 0.0226，恰好等于真实分布与你所信分布之间的 KL 散度。0.0201 减去 0.0226 是负数。<strong>方向判断对了，只是过度自信，长期仍然亏钱。</strong></p>
+<p>训练模型时，KL 是一项损失；在这里，它是真金白银。</p>
+<h2>沙漠里的种子也在分仓</h2>
+<p>索诺拉沙漠的一年生植物，每年只让一部分种子发芽，其余继续休眠。雨水好的年份，这显然吃亏。</p>
+<p>为什么不全部发芽？因为只要有一年全军覆没，这一支就断了。世代之间也是相乘，乘上一次零，就永远是零。</p>
+<p>研究者用 12 种植物的长期数据建模，发现延迟发芽在每一种上都符合“分散下注”的策略 [4]。种子不会算对数，自然选择替它们算了。</p>
+<p>不过两者并不完全相同：那项研究里，把种群密度的影响算进去，模型才与实际发芽比例吻合。</p>
+<h2>这套想法的边界</h2>
+<ul>
+<li><strong>凯利不是唯一的理性答案。</strong> Samuelson 1971 年指出，“长期几乎必然领先”不等于对每个人都最优；风险偏好不同，最佳押法就不同 [5]。</li>
+<li><strong>Peters 的批评有争议。</strong> 三位学者撰文回应，认为他的补救方案缺乏依据，也没有准确反映经济学的全貌 [6]。</li>
+<li><strong>真实投资里没人告诉你胜率。</strong> 前面算过，高估胜率的代价很大，所以很多人只押凯利比例的一部分。这篇讲的是原理，不是仓位建议。</li>
+</ul>
+<h2>带走一句话</h2>
+<p><strong>能相加的事看期望，会相乘的事看增长率；任何可能乘上零的事，先保证自己还在场。</strong></p>
+<h2>三道题</h2>
+<ol>
+<li>一个赌局，正反各 50%：正面本金翻倍（+100%），反面亏 60%。每轮全押，长期来看，一个人的本金典型地是增长还是缩水？每两轮变成多少倍？</li>
+<li>赔率 1 赔 1，胜率 55%。凯利比例是多少？如果每轮押 25%，长期增长率是正还是负？</li>
+<li>还是 +50% / −40% 的硬币。甲：一万人各出 1 元，各玩一轮，然后把钱汇总平分。乙：一个人拿 1 元，连续全押一万轮。“每轮 1.05 倍”能准确描述谁的结果？只选一个。</li>
+</ol>
+<h2>参考来源</h2>
+<ol>
+<li>Peters, O. (2019). The ergodicity problem in economics. <em>Nature Physics</em> 15, 1216. <a href="https://www.nature.com/articles/s41567-019-0732-0" target="_blank" rel="noopener noreferrer">https://www.nature.com/articles/s41567-019-0732-0</a> （核对了公开摘要）</li>
+<li>Haghani, V. &amp; Dewey, R. (2017). Rational Decision-Making Under Uncertainty: Observed Betting Patterns on a Biased Coin. <a href="https://arxiv.org/abs/1701.01427" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/1701.01427</a> （核对了全文中的数据）</li>
+<li>Kelly, J. L. (1956). A New Interpretation of Information Rate. <em>Bell System Technical Journal</em>. <a href="https://www.princeton.edu/~wbialek/rome/refs/kelly_56.pdf" target="_blank" rel="noopener noreferrer">https://www.princeton.edu/~wbialek/rome/refs/kelly_56.pdf</a> （核对了原文）</li>
+<li>Gremer, J. R. &amp; Venable, D. L. (2014). Bet hedging in desert winter annual plants. <em>Ecology Letters</em>. <a href="https://doi.org/10.1111/ele.12241" target="_blank" rel="noopener noreferrer">https://doi.org/10.1111/ele.12241</a> （核对了摘要）</li>
+<li>Samuelson, P. A. (1971). The &quot;Fallacy&quot; of Maximizing the Geometric Mean in Long Sequences of Investing or Gambling. <em>PNAS</em> 68, 2493–2496. <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC389451/" target="_blank" rel="noopener noreferrer">https://pmc.ncbi.nlm.nih.gov/articles/PMC389451/</a> （核对了摘要）</li>
+<li>Doctor, J. N., Wakker, P. P. &amp; Wang, T. V. (2020). Economists' views on the ergodicity problem. <em>Nature Physics</em> 16, 1168. <a href="https://www.nature.com/articles/s41567-020-01106-x" target="_blank" rel="noopener noreferrer">https://www.nature.com/articles/s41567-020-01106-x</a> （核对了公开首段）</li>
+</ol>
+<p>硬币和 KL 的数字由刀刀按公式计算。</p>
+
+<footer><a href="./">往期文章</a></footer></main></body></html>
