@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>多修一条路，为什么所有人都更慢了？</title><style>
+:root{color-scheme:light dark;font:17px/1.7 system-ui,sans-serif}
+body{margin:0;background:Canvas;color:CanvasText}
+main{max-width:46rem;margin:auto;padding:1.5rem 1rem 3rem;overflow-wrap:anywhere}
+h1{font-size:clamp(1.4rem,4.3vw,2rem);line-height:1.25;margin:0 0 .4rem}
+.meta{opacity:.7;font-size:.88rem;margin:0 0 1.4rem}
+h2,h3,h4{line-height:1.35;margin-top:1.8rem}
+h2{font-size:1.2rem;padding-top:.9rem;border-block-start:1px solid color-mix(in srgb,CanvasText 20%,Canvas)}
+li{margin:.45rem 0}
+a{color:LinkText;text-underline-offset:.15em}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:.75rem;border:1px solid color-mix(in srgb,CanvasText 20%,Canvas);border-radius:.5rem;font-size:.86rem}
+code{font-family:ui-monospace,monospace;font-size:.9em}
+blockquote{border-inline-start:3px solid;padding-inline-start:.9rem;margin-inline:0;opacity:.85}
+table{width:100%;border-collapse:collapse;display:block;overflow-x:auto}
+th,td{text-align:start;vertical-align:top;padding:.4rem;border-block-end:1px solid color-mix(in srgb,CanvasText 20%,Canvas)}
+footer{margin-top:2.5rem;font-size:.85rem;opacity:.7}
+</style></head>
+<body><main><h1>多修一条路，为什么所有人都更慢了？</h1><p class="meta">拓展认知 · 2026-12-24</p>
+<h2>从 4000 辆车开始</h2>
+<p>早高峰，4000 辆车要从起点开到终点，有两条路线：</p>
+<ul>
+<li><strong>北线</strong>：先过一座窄桥，再走一段宽路。</li>
+<li><strong>南线</strong>：先走一段宽路，再过一座窄桥。</li>
+</ul>
+<p>宽路不管多少车，都要 45 分钟。窄桥会堵，耗时等于桥上车数 ÷ 100 分钟。</p>
+<p>两条路线对称，车流各分一半。每座桥 2000 辆，要 20 分钟，全程 65 分钟。</p>
+<p>现在，市政府修了一条捷径：过完北线的窄桥，可以瞬间到达南线的窄桥，不用走宽路。假设捷径耗时为零，还免费。</p>
+<p>先停一下，猜猜：全程会变成多少分钟？</p>
+<p>答案是 <strong>80 分钟</strong>。每个人都慢了 15 分钟。</p>
+<h2>没有人犯错，结果却更糟</h2>
+<p>站在一个司机的角度算。第一段可以走窄桥，也可以走宽路。窄桥最堵的时候，4000 辆全挤上去，也只要 40 分钟，仍比宽路的 45 分钟快。第二段同理。</p>
+<p>所以不管别人怎么选，“窄桥、捷径、窄桥”都是最快的。4000 个人都这么想，两座桥各 40 分钟，合计 80 分钟。</p>
+<p>那为什么没人退回老路线？因为单独退回去，要花 40 + 45 = 85 分钟，更慢。大家一起退才有用，一个人退只会吃亏。</p>
+<p>这种“谁也没法靠单独改变来变好”的状态，叫<strong>纳什均衡</strong>。它只保证没人想单独改道，不保证大家过得好。</p>
+<p>这就是<strong>布雷斯悖论</strong>。数学家 Dietrich Braess 在 1968 年的论文里举过一个例子：加一条路后，每辆车的耗时从 83 变成 92 [1]。</p>
+<h2>真正的机关：你看不见自己造成的那部分</h2>
+<p>再推一层。桥上已有 4000 辆车，你也开上去。你自己花约 40 分钟，这笔账你会算。</p>
+<p>可你还让桥上每个人多等了 0.01 分钟。乘以 4000 人，又是 40 分钟。这笔账谁来付？</p>
+<p>别人付，而且没人通知你。</p>
+<p><strong>你按自己的耗时做决定，社会承担的却是自己的耗时，加上你给别人添的耗时。</strong> 经济学把后一半叫外部性。捷径的问题，是把人引向了“自己省一点、别人亏很多”的走法。</p>
+<p>如果有个调度员统一安排呢？算下来，最优方案是只让 500 辆车走捷径，平均约 64.7 分钟，比没有捷径时还略快。<strong>路本身没有坏处，坏在没人协调时大家会怎么用它。</strong></p>
+<p>熟悉机器学习的话，可以这样看：每个司机都在对自己的损失做贪心优化，而且都收敛了，可全局损失没有降到最低。加一条边，全局最优只会更好或不变，均衡却可能变差。</p>
+<h2>最坏能坏到哪里？</h2>
+<p>计算机科学家也关心这件事，因为网络里的数据包同样各找各的快路。</p>
+<p>Roughgarden 和 Tardos 证明：只要每段路的耗时是车流的线性函数，自私选路的总耗时，最多是最优方案的 <strong>4/3 倍</strong> [2]。这个比值叫“无政府的代价”。我们的例子是 80 ÷ 64.7，约 1.24 倍，没有越界。</p>
+<p>但如果耗时涨得比线性更陡，这个倍数可以任意大。临近饱和时突然变慢的系统，要格外小心。</p>
+<h2>剪断一根绳子，重物反而上升</h2>
+<p>这件事和“自私”有关吗？弹簧可不自私。</p>
+<p>1991 年，Cohen 和 Horowitz 在《自然》上描述了一个装置：弹簧和绳子吊着一个重物，剪断其中一根绷紧的绳子，重物不降反升 [3]。</p>
+<p>想一想：少了一个支撑，怎么会升高？</p>
+<p>原来两根弹簧是<strong>串联</strong>的，每根都承受全部重量。剪断中间那根绳子，旁边松着的安全绳绷紧，弹簧变成<strong>并联</strong>，每根只承受一半，于是缩短了。</p>
+<p>对照一下道路：捷径把两座窄桥串了起来，每辆车都要过两座；拆掉捷径，每辆车只过一座。<strong>弹簧的伸长对应窄桥的耗时，绳子的长度对应宽路的耗时。</strong> 两边的平衡条件是同一套数学，动机并不重要。</p>
+<p>连篮球都有人这样分析：把每种进攻套路看作一条路，每次都选命中率最高的出手，未必是整场最高效的打法 [4]。</p>
+<h2>现实里真的会发生吗？</h2>
+<ul>
+<li><strong>实验室里会。</strong> 研究者让付费参与者反复选路。加了新路之后，大家随着经验增加，逐渐走向那个更差的均衡，收入也明显下降 [5]。经验没有救他们。</li>
+<li><strong>城市模拟里会，但只是少数路。</strong> 一项研究模拟了波士顿的路网，246 条路段逐一关闭。多数情况下交通变差，只有 6 条关掉后反而变快 [6]。它只算了一对起终点和特定车流，换个条件，名单就会变。</li>
+<li><strong>别和另一件事混淆。</strong> 修路后常常又堵上，更常见的解释是车变多了：美国城市的数据显示，州际公路里程增加，行驶里程会同比例增加 [7]。布雷斯悖论更奇怪，<strong>一辆车都没多，也会变慢。</strong></li>
+</ul>
+<p>所以它不等于“修路没用”。它只在特定的结构和车流下出现，同一条捷径，换个车流量，效果可能相反。</p>
+<h2>带走一句话</h2>
+<p><strong>给系统增加选项之前，先别问“它本身好不好”，要问“每个人都按自己的利益去用它，会停在哪里”。</strong></p>
+<h2>三道题</h2>
+<ol>
+<li>还是文中的路网和免费捷径，车流从 4000 辆降到 2000 辆。开通捷径后，每个人的全程耗时是变长还是变短？从多少分钟变成多少分钟？</li>
+<li>一座窄桥，耗时等于车数 ÷ 100 分钟，桥上已有 3000 辆车。再加入一辆，它给原来这些车合计增加多少分钟？</li>
+<li>4000 辆车，捷径开着。现在给每位司机装上完美导航，实时知道所有路况，但每人仍只选对自己最快的路。稳定后全程耗时是 65 分钟、约 64.7 分钟，还是 80 分钟？只选一个。</li>
+</ol>
+<h2>参考来源</h2>
+<ol>
+<li>Braess, D., Nagurney, A. &amp; Wakolbinger, T. (2005). On a Paradox of Traffic Planning. <em>Transportation Science</em> 39(4), 446–450（1968 年德文论文的英译）。<a href="https://homepage.rub.de/Dietrich.Braess/Paradox-BNW.pdf" target="_blank" rel="noopener noreferrer">https://homepage.rub.de/Dietrich.Braess/Paradox-BNW.pdf</a> （核对了原文）</li>
+<li>Roughgarden, T. &amp; Tardos, É. How Bad is Selfish Routing?（2001 年 12 月稿）<a href="https://theory.stanford.edu/~tim/papers/routing.pdf" target="_blank" rel="noopener noreferrer">https://theory.stanford.edu/~tim/papers/routing.pdf</a> （核对了原文摘要和引言）</li>
+<li>Cohen, J. E. &amp; Horowitz, P. (1991). Paradoxical behaviour of mechanical and electrical networks. <em>Nature</em> 352, 699. <a href="https://www.nature.com/articles/352699a0" target="_blank" rel="noopener noreferrer">https://www.nature.com/articles/352699a0</a> （核对了摘要；装置细节据来源 2 的引言）</li>
+<li>Skinner, B. The price of anarchy in basketball. <a href="https://arxiv.org/abs/0908.1801" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/0908.1801</a> （核对了摘要）</li>
+<li>Rapoport, A., Kugler, T., Dugar, S. &amp; Gisches, E. J. (2009). Choice of routes in congested traffic networks: Experimental tests of the Braess Paradox. <em>Games and Economic Behavior</em> 65(2), 538–571. <a href="https://ideas.repec.org/a/eee/gamebe/v65y2009i2p538-571.html" target="_blank" rel="noopener noreferrer">https://ideas.repec.org/a/eee/gamebe/v65y2009i2p538-571.html</a> （核对了摘要）</li>
+<li>Youn, H., Gastner, M. T. &amp; Jeong, H. The Price of Anarchy in Transportation Networks: Efficiency and Optimality Control. <a href="https://arxiv.org/abs/0712.1598" target="_blank" rel="noopener noreferrer">https://arxiv.org/abs/0712.1598</a> （核对了全文中的数据）</li>
+<li>Duranton, G. &amp; Turner, M. A. (2011). The Fundamental Law of Road Congestion: Evidence from US Cities. <em>American Economic Review</em> 101(6), 2616–2652. <a href="https://www.aeaweb.org/articles?id=10.1257/aer.101.6.2616" target="_blank" rel="noopener noreferrer">https://www.aeaweb.org/articles?id=10.1257/aer.101.6.2616</a> （核对了摘要）</li>
+</ol>
+<p>4000 辆车的例子由刀刀设定，数字用代码验算。</p>
+
+<footer><a href="./">往期文章</a></footer></main></body></html>
